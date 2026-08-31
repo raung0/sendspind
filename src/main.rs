@@ -40,8 +40,8 @@ struct Args {
     #[arg(long, env = "SENDSPIN_PORT", default_value_t = 8928)]
     port: u16,
 
-    #[arg(long, env = "SENDSPIN_PULSE_LATENCY_MS", default_value_t = 30)]
-    pulse_latency_ms: u32,
+    #[arg(long, env = "SENDSPIN_AUDIO_LATENCY_MS", default_value_t = 30)]
+    audio_latency_ms: u32,
 
     #[arg(long, alias = "output-delay-ms", env = "SENDSPIN_STATIC_DELAY_MS")]
     static_delay_ms: Option<u32>,
@@ -92,7 +92,7 @@ async fn main() -> Result<()> {
         .with_context(|| format!("binding port {}", args.port))?;
     info!(client_id = %identity.client_id(), sink = %sink.display_name, "starting Sendspin daemon");
 
-    let audio_tx = pulse::spawn_audio_worker(sink.clone(), args.pulse_latency_ms);
+    let audio_tx = pulse::spawn_audio_worker(sink.clone(), args.audio_latency_ms);
     let (controller_tx, _) = broadcast::channel(32);
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let mpris_state = mpris::MprisState::new(

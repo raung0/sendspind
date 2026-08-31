@@ -9,8 +9,8 @@ let
     cfg.sink
     "--port"
     (toString cfg.port)
-    "--pulse-latency-ms"
-    (toString cfg.pulseLatencyMs)
+    "--audio-latency-ms"
+    (toString cfg.audioLatencyMs)
     "--min-buffer-ms"
     (toString cfg.minBufferMs)
     "--required-lead-time-ms"
@@ -55,7 +55,7 @@ in
       description = "TCP port on which to listen for Sendspin connections.";
     };
 
-    pulseLatencyMs = mkOption {
+    audioLatencyMs = mkOption {
       type = types.ints.unsigned;
       default = 30;
       description = "Estimated application-to-device latency in milliseconds.";
