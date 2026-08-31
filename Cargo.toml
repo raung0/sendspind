@@ -1,0 +1,35 @@
+[package]
+name = "sendspind"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Headless Sendspin player daemon for PipeWire"
+
+[dependencies]
+anyhow = "1.0"
+atomic-write-file = "0.3.1"
+base64 = "0.23"
+clap = { version = "4.5", features = ["derive", "env"] }
+data-encoding = "2.11.1"
+futures-util = "0.3"
+getrandom = "0.4"
+hostname = "0.4.2"
+libpulse-binding = "2.30"
+libpulse-simple-binding = "2.29"
+mpris-server = { version = "0.10.0", features = ["tokio"] }
+pulsectl-rs = "0.3.2"
+rubato = { version = "5.0", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+snow = "0.10"
+tokio = { version = "1.47", features = ["full"] }
+tokio-tungstenite = "0.30"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+xdg = "3.0.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

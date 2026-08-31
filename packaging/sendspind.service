@@ -1,0 +1,14 @@
+[Unit]
+Description=Sendspin daemon
+After=network-online.target pipewire.service pipewire-pulse.service wireplumber.service
+Wants=network-online.target pipewire.service pipewire-pulse.service
+
+[Service]
+Type=simple
+ExecStart=%h/.nix-profile/bin/sendspind --sink default
+Restart=on-failure
+RestartSec=2
+Environment=RUST_LOG=sendspind=info
+
+[Install]
+WantedBy=default.target
