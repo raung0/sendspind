@@ -1,8 +1,8 @@
 mod admission;
 mod identity;
 mod mpris;
-mod pipewire;
 mod protocol;
+mod pulse;
 mod state;
 mod time_filter;
 
@@ -40,8 +40,8 @@ struct Args {
     #[arg(long, env = "SENDSPIN_PORT", default_value_t = 8928)]
     port: u16,
 
-    #[arg(long, env = "SENDSPIN_PIPEWIRE_LATENCY_MS", default_value_t = 30)]
-    pipewire_latency_ms: u32,
+    #[arg(long, env = "SENDSPIN_PULSE_LATENCY_MS", default_value_t = 30)]
+    pulse_latency_ms: u32,
 
     #[arg(long, alias = "output-delay-ms", env = "SENDSPIN_STATIC_DELAY_MS")]
     static_delay_ms: Option<u32>,
@@ -77,7 +77,7 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     let admission = AdmissionManager::new(state.clone());
-    let sink = pipewire::resolve_sink(&args.sink).await?;
+    let sink = pulse::resolve_sink(&args.sink).await?;
     let initial_static_delay_ms = match args.static_delay_ms {
         Some(delay) => {
             let delay = delay.min(5000);
@@ -90,9 +90,9 @@ async fn main() -> Result<()> {
     let listener = TcpListener::bind(("0.0.0.0", args.port))
         .await
         .with_context(|| format!("binding port {}", args.port))?;
-    info!(client_id = %identity.client_id(), sink = %sink.display_name, "starting Sendspin PipeWire speaker");
+    info!(client_id = %identity.client_id(), sink = %sink.display_name, "starting Sendspin daemon");
 
-    let audio_tx = pipewire::spawn_audio_worker(sink.clone(), args.pipewire_latency_ms);
+    let audio_tx = pulse::spawn_audio_worker(sink.clone(), args.pulse_latency_ms);
     let (controller_tx, _) = broadcast::channel(32);
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
     let mpris_state = mpris::MprisState::new(
@@ -111,8 +111,8 @@ async fn main() -> Result<()> {
         });
     }
 
-    let mut mdns = advertise(&name, args.port).await?;
-    info!(port = args.port, name = %name, "advertising _sendspin._tcp.local. through Avahi");
+    let mdns = advertise(&name, args.port)?;
+    info!(port = args.port, name = %name, "advertising _sendspin._tcp.local. over mDNS");
 
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .context("installing SIGTERM handler")?;
@@ -192,44 +192,36 @@ async fn main() -> Result<()> {
                 Err(e) => error!(%peer, error = %e, "websocket handshake failed"),
             }
         });
-
-        if let Some(status) = mdns.try_wait().context("checking avahi-publish-service")? {
-            anyhow::bail!("avahi-publish-service exited unexpectedly with {status}");
-        }
     }
 
-    let _ = audio_tx.send(pipewire::AudioCommand::Shutdown).await;
-    let _ = mdns.kill().await;
+    let _ = audio_tx.send(pulse::AudioCommand::Shutdown).await;
+    mdns.shutdown()
+        .context("shutting down mDNS responder")?
+        .recv()
+        .context("waiting for mDNS responder shutdown")?;
     Ok(())
 }
 
-async fn advertise(name: &str, port: u16) -> Result<tokio::process::Child> {
-    use std::process::Stdio;
-    use tokio::process::Command;
+fn advertise(name: &str, port: u16) -> Result<mdns_sd::ServiceDaemon> {
+    use mdns_sd::{ServiceDaemon, ServiceInfo};
 
-    let mut child = Command::new("avahi-publish-service")
-        .arg("--no-fail")
-        .arg(name)
-        .arg("_sendspin._tcp")
-        .arg(port.to_string())
-        .arg("path=/sendspin")
-        .arg(format!("name={name}"))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()
-        .context("starting avahi-publish-service; is avahi-daemon running?")?;
+    let mdns = ServiceDaemon::new().context("starting mDNS responder")?;
+    let hostname = format!("{}.local.", hostname_label());
+    let properties = [("path", "/sendspin"), ("name", name)];
+    let service = ServiceInfo::new(
+        "_sendspin._tcp.local.",
+        name,
+        &hostname,
+        "",
+        port,
+        &properties[..],
+    )
+    .context("creating Sendspin mDNS service")?
+    .enable_addr_auto();
 
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-    if let Some(status) = child
-        .try_wait()
-        .context("checking avahi-publish-service startup")?
-    {
-        anyhow::bail!("avahi-publish-service exited during startup with {status}");
-    }
-
-    Ok(child)
+    mdns.register(service)
+        .context("registering Sendspin mDNS service")?;
+    Ok(mdns)
 }
 
 fn default_state_dir() -> PathBuf {
@@ -239,11 +231,36 @@ fn default_state_dir() -> PathBuf {
 }
 
 fn default_name() -> String {
-    let hostname = hostname::get()
+    format!("{} Sendspin", local_hostname())
+}
+
+fn local_hostname() -> String {
+    hostname::get()
         .ok()
         .and_then(|name| name.into_string().ok())
         .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| "Unknown".to_owned());
-    let hostname = hostname.trim();
-    format!("{hostname} Sendspin")
+        .map(|name| name.trim().to_owned())
+        .unwrap_or_else(|| "Unknown".to_owned())
+}
+
+fn hostname_label() -> String {
+    let hostname = local_hostname();
+    let label = hostname.split('.').next().unwrap_or_default();
+    let label: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(63)
+        .collect();
+    let label = label.trim_matches('-');
+    if label.is_empty() {
+        "sendspind".to_owned()
+    } else {
+        label.to_owned()
+    }
 }

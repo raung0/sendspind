@@ -9,8 +9,8 @@ let
     cfg.sink
     "--port"
     (toString cfg.port)
-    "--pipewire-latency-ms"
-    (toString cfg.pipewireLatencyMs)
+    "--pulse-latency-ms"
+    (toString cfg.pulseLatencyMs)
     "--min-buffer-ms"
     (toString cfg.minBufferMs)
     "--required-lead-time-ms"
@@ -55,7 +55,7 @@ in
       description = "TCP port on which to listen for Sendspin connections.";
     };
 
-    pipewireLatencyMs = mkOption {
+    pulseLatencyMs = mkOption {
       type = types.ints.unsigned;
       default = 30;
       description = "Estimated application-to-device latency in milliseconds.";
@@ -113,8 +113,6 @@ in
     systemd.user.services.sendspind = {
       Unit = {
         Description = "Sendspin daemon";
-        After = [ "pipewire.service" "pipewire-pulse.service" "wireplumber.service" ];
-        Wants = [ "pipewire.service" "pipewire-pulse.service" "wireplumber.service" ];
       };
 
       Service = {

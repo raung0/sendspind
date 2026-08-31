@@ -3,7 +3,7 @@ name = "sendspind"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Headless Sendspin player daemon for PipeWire"
+description = "Headless Sendspin player daemon for PulseAudio"
 
 [dependencies]
 anyhow = "1.0"
@@ -16,6 +16,7 @@ getrandom = "0.4"
 hostname = "0.4.2"
 libpulse-binding = "2.30"
 libpulse-simple-binding = "2.29"
+mdns-sd = { version = "0.21.1", default-features = false }
 mpris-server = { version = "0.10.0", features = ["tokio"] }
 pulsectl-rs = "0.3.2"
 rubato = { version = "5.0", default-features = false }

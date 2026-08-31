@@ -1,5 +1,5 @@
 {
-  description = "Headless Sendspin player for PipeWire";
+  description = "Headless Sendspin player for PulseAudio";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -38,17 +38,12 @@
 
             nativeBuildInputs = [
               pkgs.autoPatchelfHook
-              pkgs.makeWrapper
               pkgs.pkg-config
             ];
             buildInputs = [ pkgs.libpulseaudio ];
-            postInstall = ''
-              wrapProgram $out/bin/sendspind \
-                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.avahi ]}
-            '';
 
             meta = {
-              description = "Headless Sendspin player for PipeWire";
+              description = "Headless Sendspin player for PulseAudio";
               license = pkgs.lib.licenses.mit;
               mainProgram = "sendspind";
               platforms = pkgs.lib.platforms.linux;
@@ -67,11 +62,8 @@
               toolchain
               pkgs.rust-analyzer
               pkgs.cargo-edit
-              pkgs.pipewire
-              pkgs.wireplumber
               pkgs.libpulseaudio
               pkgs.pkg-config
-              pkgs.avahi
             ];
             RUST_SRC_PATH = "${toolchain}/lib/rustlib/src/rust/library";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libpulseaudio ];

@@ -23,7 +23,7 @@ use crate::{
     admission::{AdmissionDecision, AdmissionManager},
     identity::Identity,
     mpris::{ControllerCommand, MprisState},
-    pipewire::{self, AudioCommand, Sink, VolumeState},
+    pulse::{self, AudioCommand, Sink, VolumeState},
     state::{ManagementResult, MatchedPsk, PskKind, StateStore},
     time_filter::TimeFilter,
 };
@@ -36,7 +36,7 @@ pub struct SessionConfig {
     pub name: String,
     pub identity: Arc<Identity>,
     pub sink: Sink,
-    pub audio_tx: pipewire::AudioHandle,
+    pub audio_tx: pulse::AudioHandle,
     pub static_delay_ms: Arc<AtomicU32>,
     pub required_lead_time_ms: u32,
     pub min_buffer_ms: u32,
@@ -122,12 +122,10 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
     let mut controller_rx = cfg.controller_rx.resubscribe();
     let mut shutdown_rx = cfg.shutdown_rx.clone();
     let mut displaced_rx = lease.displaced_rx.clone();
-    let mut current_volume = pipewire::get_volume(&cfg.sink)
-        .await
-        .unwrap_or(VolumeState {
-            volume: 100,
-            muted: false,
-        });
+    let mut current_volume = pulse::get_volume(&cfg.sink).await.unwrap_or(VolumeState {
+        volume: 100,
+        muted: false,
+    });
     let mut state_sent = false;
     let mut stream_active = false;
     let mut group_state = GroupState::default();
@@ -175,7 +173,7 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                     send_encrypted_json(&mut ws_tx, &mut noise, &abort).await?;
                     pending_pairing = None;
                 }
-                if let Ok(v) = pipewire::get_volume(&cfg.sink).await {
+                if let Ok(v) = pulse::get_volume(&cfg.sink).await {
                     if v != current_volume {
                         current_volume = v;
                         cfg.mpris.update_volume(current_volume);
@@ -225,7 +223,7 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                 let msg = incoming?;
                 match msg {
                     Message::Binary(ciphertext) => {
-                        let arrival = pipewire::monotonic_us();
+                        let arrival = pulse::monotonic_us();
                         let mut plain = vec![0u8; ciphertext.len() + 1024];
                         let n = noise.read_message(&ciphertext, &mut plain)?;
                         if n == 0 { continue; }
@@ -371,8 +369,8 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                                             match player.get("command").and_then(Value::as_str) {
                                                 Some("volume") => {
                                                     if let Some(v) = player.get("volume").and_then(Value::as_u64) {
-                                                        pipewire::set_volume(&cfg.sink, v.min(100) as u8).await?;
-                                                        current_volume = pipewire::get_volume(&cfg.sink).await?;
+                                                        pulse::set_volume(&cfg.sink, v.min(100) as u8).await?;
+                                                        current_volume = pulse::get_volume(&cfg.sink).await?;
                                                         cfg.mpris.update_volume(current_volume);
                                                         if active_roles.contains("player@v1") {
                                                             send_state(&mut ws_tx, &mut noise, current_volume, &cfg, true, true).await?;
@@ -381,8 +379,8 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                                                 }
                                                 Some("mute") => {
                                                     if let Some(m) = player.get("mute").and_then(Value::as_bool) {
-                                                        pipewire::set_mute(&cfg.sink, m).await?;
-                                                        current_volume = pipewire::get_volume(&cfg.sink).await?;
+                                                        pulse::set_mute(&cfg.sink, m).await?;
+                                                        current_volume = pulse::get_volume(&cfg.sink).await?;
                                                         cfg.mpris.update_volume(current_volume);
                                                         if active_roles.contains("player@v1") {
                                                             send_state(&mut ws_tx, &mut noise, current_volume, &cfg, true, true).await?;
@@ -981,7 +979,7 @@ async fn send_time_request<S>(tx: &mut S, noise: &mut TransportState) -> Result<
 where
     S: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
 {
-    let t1 = pipewire::monotonic_us();
+    let t1 = pulse::monotonic_us();
     let msg = json!({"type":"client/time","payload":{"client_transmitted":t1}});
     send_encrypted_json(tx, noise, &msg).await
 }

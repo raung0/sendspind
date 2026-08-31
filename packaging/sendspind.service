@@ -1,7 +1,7 @@
 [Unit]
 Description=Sendspin daemon
-After=network-online.target pipewire.service pipewire-pulse.service wireplumber.service
-Wants=network-online.target pipewire.service pipewire-pulse.service
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple

@@ -105,21 +105,21 @@ pub async fn resolve_sink(selector: &str) -> Result<Sink> {
 }
 
 fn resolve_sink_blocking(selector: &str) -> Result<Sink> {
-    let mut ctl = SinkController::create().context("connecting to pipewire-pulse")?;
+    let mut ctl = SinkController::create().context("connecting to PulseAudio")?;
     let dev = if matches!(
         selector,
         "default" | "@DEFAULT_SINK@" | "@DEFAULT_AUDIO_SINK@"
     ) {
         ctl.get_default_device()
-            .context("getting default PipeWire sink")?
+            .context("getting default PulseAudio sink")?
     } else if let Ok(index) = selector.parse::<u32>() {
         ctl.get_device_by_index(index)
-            .with_context(|| format!("getting PipeWire sink index {index}"))?
+            .with_context(|| format!("getting PulseAudio sink index {index}"))?
     } else if let Ok(dev) = ctl.get_device_by_name(selector) {
         dev
     } else {
         ctl.list_devices()
-            .context("listing PipeWire sinks")?
+            .context("listing PulseAudio sinks")?
             .into_iter()
             .find(|dev| {
                 dev.description.as_deref() == Some(selector)
@@ -132,12 +132,10 @@ fn resolve_sink_blocking(selector: &str) -> Result<Sink> {
                         .as_deref()
                         .is_some_and(|name| name.contains(selector))
             })
-            .ok_or_else(|| anyhow::anyhow!("PipeWire sink {selector:?} not found"))?
+            .ok_or_else(|| anyhow::anyhow!("PulseAudio sink {selector:?} not found"))?
     };
 
-    let pulse_name = dev
-        .name
-        .context("selected PipeWire sink has no node name")?;
+    let pulse_name = dev.name.context("selected PulseAudio sink has no name")?;
     let display_name = dev.description.unwrap_or_else(|| pulse_name.clone());
     Ok(Sink {
         pulse_name,
@@ -148,7 +146,7 @@ fn resolve_sink_blocking(selector: &str) -> Result<Sink> {
 pub async fn get_volume(sink: &Sink) -> Result<VolumeState> {
     let sink = sink.clone();
     tokio::task::spawn_blocking(move || {
-        let mut ctl = SinkController::create().context("connecting to pipewire-pulse")?;
+        let mut ctl = SinkController::create().context("connecting to PulseAudio")?;
         let dev = ctl
             .get_device_by_name(&sink.pulse_name)
             .with_context(|| format!("getting sink {}", sink.pulse_name))?;
@@ -166,13 +164,13 @@ pub async fn get_volume(sink: &Sink) -> Result<VolumeState> {
         })
     })
     .await
-    .context("joining PipeWire volume query")?
+    .context("joining PulseAudio volume query")?
 }
 
 pub async fn set_volume(sink: &Sink, volume: u8) -> Result<()> {
     let sink = sink.clone();
     tokio::task::spawn_blocking(move || {
-        let mut ctl = SinkController::create().context("connecting to pipewire-pulse")?;
+        let mut ctl = SinkController::create().context("connecting to PulseAudio")?;
         let dev = ctl
             .get_device_by_name(&sink.pulse_name)
             .with_context(|| format!("getting sink {}", sink.pulse_name))?;
@@ -185,18 +183,18 @@ pub async fn set_volume(sink: &Sink, volume: u8) -> Result<()> {
         Ok(())
     })
     .await
-    .context("joining PipeWire volume update")?
+    .context("joining PulseAudio volume update")?
 }
 
 pub async fn set_mute(sink: &Sink, muted: bool) -> Result<()> {
     let sink = sink.clone();
     tokio::task::spawn_blocking(move || {
-        let mut ctl = SinkController::create().context("connecting to pipewire-pulse")?;
+        let mut ctl = SinkController::create().context("connecting to PulseAudio")?;
         ctl.set_device_mute_by_name(&sink.pulse_name, muted);
         Ok(())
     })
     .await
-    .context("joining PipeWire mute update")?
+    .context("joining PulseAudio mute update")?
 }
 
 pub fn spawn_audio_worker(sink: Sink, latency_ms: u32) -> AudioHandle {
@@ -295,7 +293,7 @@ pub fn spawn_audio_worker(sink: Sink, latency_ms: u32) -> AudioHandle {
 
                     if !pcm.is_empty() {
                         if let Err(e) = p.write(&pcm) {
-                            warn!(error = %e, "native PipeWire/Pulse write failed; reopening on next chunk");
+                            warn!(error = %e, "PulseAudio write failed; reopening on next chunk");
                             player = None;
                             aligned = false;
                             if let Some(corrector) = corrector.as_mut() {
@@ -498,12 +496,7 @@ fn open_playback(sink: &Sink) -> Result<Simple> {
         None,
         Some(&attr),
     )
-    .with_context(|| {
-        format!(
-            "opening PipeWire sink {} via pipewire-pulse",
-            sink.pulse_name
-        )
-    })
+    .with_context(|| format!("opening PulseAudio sink {}", sink.pulse_name))
 }
 
 pub fn monotonic_us() -> i64 {

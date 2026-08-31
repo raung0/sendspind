@@ -14,7 +14,7 @@ use mpris_server::{
 };
 use tokio::sync::{broadcast, watch};
 
-use crate::pipewire::{self, AudioCommand, AudioHandle, Sink, VolumeState};
+use crate::pulse::{self, AudioCommand, AudioHandle, Sink, VolumeState};
 
 #[derive(Debug, Clone)]
 pub enum ControllerCommand {
@@ -70,7 +70,7 @@ impl Default for Snapshot {
             track_number: None,
             duration_us: 0,
             position_anchor_us: 0,
-            position_anchor_local_us: pipewire::monotonic_us(),
+            position_anchor_local_us: pulse::monotonic_us(),
             playback_speed_milli: 0,
             resume_speed_milli: 1000,
             track_serial: 1,
@@ -164,7 +164,7 @@ impl MprisState {
             "paused" => "Paused",
             _ => "Stopped",
         };
-        let now = pipewire::monotonic_us();
+        let now = pulse::monotonic_us();
         let changed = {
             let mut snapshot = self.snapshot.write().unwrap();
             let current_position = snapshot.position_us(now);
@@ -217,10 +217,10 @@ impl MprisState {
 
         let update = MetadataUpdate {
             patch: metadata.clone(),
-            effective_local_us: effective_local_us.unwrap_or_else(pipewire::monotonic_us),
+            effective_local_us: effective_local_us.unwrap_or_else(pulse::monotonic_us),
         };
 
-        let now = pipewire::monotonic_us();
+        let now = pulse::monotonic_us();
         if update.effective_local_us <= now {
             self.apply_metadata(update);
             return;
@@ -230,7 +230,7 @@ impl MprisState {
         tokio::spawn(async move {
             let wait_us = update
                 .effective_local_us
-                .saturating_sub(pipewire::monotonic_us());
+                .saturating_sub(pulse::monotonic_us());
             if wait_us > 0 {
                 tokio::time::sleep(Duration::from_micros(wait_us as u64)).await;
             }
@@ -252,7 +252,7 @@ impl MprisState {
             snapshot.track_number = None;
             snapshot.duration_us = 0;
             snapshot.position_anchor_us = 0;
-            snapshot.position_anchor_local_us = pipewire::monotonic_us();
+            snapshot.position_anchor_local_us = pulse::monotonic_us();
             snapshot.playback_speed_milli = 0;
             snapshot.resume_speed_milli = 1000;
             snapshot.track_serial = snapshot.track_serial.wrapping_add(1).max(1);
@@ -321,7 +321,7 @@ impl MprisState {
                 snapshot.track_serial = snapshot.track_serial.wrapping_add(1).max(1);
             }
 
-            let position = snapshot.position_us(pipewire::monotonic_us());
+            let position = snapshot.position_us(pulse::monotonic_us());
             (
                 old_status != snapshot.playback_status,
                 position_changed,
@@ -634,7 +634,7 @@ impl PlayerInterface for MprisState {
                 .send(ControllerCommand::SeekRelative(offset.as_millis()));
         } else if self.supports("seek") {
             let snapshot = self.snapshot.read().unwrap().clone();
-            let current = snapshot.position_us(pipewire::monotonic_us());
+            let current = snapshot.position_us(pulse::monotonic_us());
             let target = current.saturating_add(offset.as_micros());
             let target = if snapshot.seek_max_us > 0 {
                 target.clamp(0, snapshot.seek_max_us)
@@ -665,7 +665,7 @@ impl PlayerInterface for MprisState {
                 .controller_tx
                 .send(ControllerCommand::SeekAbsolute(position / 1000));
         } else if self.supports("seek_relative") {
-            let current = snapshot.position_us(pipewire::monotonic_us());
+            let current = snapshot.position_us(pulse::monotonic_us());
             let _ = self.controller_tx.send(ControllerCommand::SeekRelative(
                 position.saturating_sub(current) / 1000,
             ));
@@ -722,7 +722,7 @@ impl PlayerInterface for MprisState {
     }
 
     async fn volume(&self) -> fdo::Result<f64> {
-        Ok(pipewire::get_volume(&self.sink)
+        Ok(pulse::get_volume(&self.sink)
             .await
             .map(|volume| volume.volume as f64 / 100.0)
             .unwrap_or_else(|_| self.volume()))
@@ -730,8 +730,8 @@ impl PlayerInterface for MprisState {
 
     async fn set_volume(&self, volume: f64) -> ZbusResult<()> {
         let value = (volume.clamp(0.0, 1.0) * 100.0).round() as u8;
-        if pipewire::set_volume(&self.sink, value).await.is_ok()
-            && let Ok(volume) = pipewire::get_volume(&self.sink).await
+        if pulse::set_volume(&self.sink, value).await.is_ok()
+            && let Ok(volume) = pulse::get_volume(&self.sink).await
         {
             self.update_volume(volume);
         }
@@ -743,7 +743,7 @@ impl PlayerInterface for MprisState {
             self.snapshot
                 .read()
                 .unwrap()
-                .position_us(pipewire::monotonic_us()),
+                .position_us(pulse::monotonic_us()),
         ))
     }
 
