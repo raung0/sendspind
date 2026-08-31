@@ -2,7 +2,7 @@
 name = "sendspind"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPLv3"
 description = "Headless Sendspin player daemon for PulseAudio"
 
 [dependencies]
