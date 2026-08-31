@@ -36,7 +36,11 @@
 
             cargoLock.lockFile = ./Cargo.lock;
 
-            nativeBuildInputs = [ pkgs.makeWrapper pkgs.pkg-config ];
+            nativeBuildInputs = [
+              pkgs.autoPatchelfHook
+              pkgs.makeWrapper
+              pkgs.pkg-config
+            ];
             buildInputs = [ pkgs.libpulseaudio ];
             postInstall = ''
               wrapProgram $out/bin/sendspind \
