@@ -406,7 +406,7 @@ impl MprisState {
     }
 
     async fn hard_stop(&self) {
-        let _ = self.audio_tx.send(AudioCommand::Clear).await;
+        let _ = self.audio_tx.send(AudioCommand::PauseOutput).await;
         self.command("stop");
     }
 }

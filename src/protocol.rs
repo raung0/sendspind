@@ -128,6 +128,7 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
     });
     let mut state_sent = false;
     let mut stream_active = false;
+    let mut output_paused = false;
     let mut group_state = GroupState::default();
     let mut fragments: Option<(u8, Vec<u8>)> = None;
     let mut pending_pairing: Option<PendingPairing> = None;
@@ -195,7 +196,10 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                         continue;
                     }
                     if matches!(name, "pause" | "stop" | "next" | "previous") {
-                        cfg.audio_tx.send(AudioCommand::Clear).await.ok();
+                        if matches!(name, "pause" | "stop") {
+                            output_paused = true;
+                        }
+                        cfg.audio_tx.send(AudioCommand::PauseOutput).await.ok();
                     }
                     let msg = json!({"type":"client/command","payload":{"controller":controller}});
                     debug!(command = name, "sending Sendspin controller command");
@@ -204,7 +208,7 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
             }
             changed = displaced_rx.changed() => {
                 if changed.is_ok() && *displaced_rx.borrow() {
-                    let _ = cfg.audio_tx.send(AudioCommand::Clear).await;
+                    let _ = cfg.audio_tx.send(AudioCommand::PauseOutput).await;
                     let goodbye = json!({"type":"client/goodbye","payload":{"reason":"another_server"}});
                     let _ = send_encrypted_json(&mut ws_tx, &mut noise, &goodbye).await;
                     break Ok(());
@@ -265,6 +269,7 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                                         cfg.state.mark_authenticated(&matched)?;
                                         active_roles.clear();
                                         controller_commands.clear();
+                                        cfg.audio_tx.send(AudioCommand::PauseOutput).await.ok();
                                         cfg.mpris.update_controller(None);
                                         state_sent = false;
                                         stream_active = false;
@@ -432,6 +437,20 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                                                     None
                                                 };
                                                 cfg.mpris.update_metadata(Some(metadata), effective_local_us);
+                                                if let Some(speed) = metadata
+                                                    .pointer("/progress/playback_speed")
+                                                    .and_then(Value::as_i64)
+                                                {
+                                                    if speed == 0 {
+                                                        output_paused = true;
+                                                        cfg.audio_tx.send(AudioCommand::PauseOutput).await.ok();
+                                                    } else if output_paused {
+                                                        output_paused = false;
+                                                        if stream_active {
+                                                            cfg.audio_tx.send(AudioCommand::Start).await.ok();
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -440,8 +459,18 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                                         group_state.merge(payload);
                                         if let Some(playback) = payload.get("playback_state").and_then(Value::as_str) {
                                             cfg.mpris.update_group_playback(playback);
-                                            if playback == "stopped" {
-                                                cfg.audio_tx.send(AudioCommand::Clear).await.ok();
+                                            match playback {
+                                                "stopped" => {
+                                                    output_paused = true;
+                                                    cfg.audio_tx.send(AudioCommand::PauseOutput).await.ok();
+                                                }
+                                                "playing" if output_paused => {
+                                                    output_paused = false;
+                                                    if stream_active {
+                                                        cfg.audio_tx.send(AudioCommand::Start).await.ok();
+                                                    }
+                                                }
+                                                _ => {}
                                             }
                                         }
                                         debug!(group = ?group_state, "merged Sendspin group state");
@@ -454,13 +483,17 @@ pub async fn run_session(mut ws: WebSocketStream<TcpStream>, cfg: SessionConfig)
                                             && p.get("bit_depth").and_then(Value::as_u64) == Some(16);
                                         if !ok { bail!("server selected unsupported player format: {p}"); }
                                         stream_active = true;
-                                        cfg.audio_tx.send(AudioCommand::Start).await.ok();
+                                        if !output_paused {
+                                            cfg.audio_tx.send(AudioCommand::Start).await.ok();
+                                        }
                                     }
                                     "stream/clear" => {
                                         if role_applies(&body, "player") {
                                             debug!("clearing player stream and re-anchoring playback timeline");
                                             cfg.audio_tx.send(AudioCommand::Clear).await.ok();
-                                            if stream_active { cfg.audio_tx.send(AudioCommand::Start).await.ok(); }
+                                            if stream_active && !output_paused {
+                                                cfg.audio_tx.send(AudioCommand::Start).await.ok();
+                                            }
                                         }
                                     }
                                     "stream/end" => {

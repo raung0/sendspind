@@ -36,6 +36,7 @@ pub enum AudioCommand {
     Start,
     Chunk { target_local_us: i64, pcm: Vec<u8> },
     Clear,
+    PauseOutput,
     End,
     Shutdown,
 }
@@ -51,6 +52,9 @@ enum QueuedAudioCommand {
         pcm: Vec<u8>,
     },
     Clear {
+        generation: u64,
+    },
+    PauseOutput {
         generation: u64,
     },
     End {
@@ -82,6 +86,10 @@ impl AudioHandle {
             AudioCommand::Clear => {
                 let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
                 QueuedAudioCommand::Clear { generation }
+            }
+            AudioCommand::PauseOutput => {
+                let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+                QueuedAudioCommand::PauseOutput { generation }
             }
             AudioCommand::End => {
                 let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
@@ -224,16 +232,15 @@ pub fn spawn_audio_worker(sink: Sink, latency_ms: u32) -> AudioHandle {
                     if generation != worker_generation.load(Ordering::Acquire) {
                         continue;
                     }
+                    started = true;
                     if player.is_none() {
                         match open_playback(&sink) {
                             Ok(p) => player = Some(p),
                             Err(e) => {
-                                error!(error = %e, sink = %sink.display_name, "opening native audio stream failed");
-                                continue;
+                                error!(error = %e, sink = %sink.display_name, "opening native audio stream failed; will retry on the next chunk");
                             }
                         }
                     }
-                    started = true;
                     aligned = false;
                     if let Some(corrector) = corrector.as_mut() {
                         corrector.reset();
@@ -311,6 +318,21 @@ pub fn spawn_audio_worker(sink: Sink, latency_ms: u32) -> AudioHandle {
                             warn!(error = %e, "failed to flush native audio stream");
                         }
                     }
+                    aligned = false;
+                    if let Some(corrector) = corrector.as_mut() {
+                        corrector.reset();
+                    }
+                }
+                QueuedAudioCommand::PauseOutput { generation } => {
+                    if generation != worker_generation.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    if let Some(p) = player.as_ref() {
+                        if let Err(e) = p.flush() {
+                            warn!(error = %e, "failed to flush suspended audio stream");
+                        }
+                    }
+                    started = false;
                     aligned = false;
                     if let Some(corrector) = corrector.as_mut() {
                         corrector.reset();
